@@ -7,8 +7,9 @@ const pool = new Pool({
 });
 
 const initDb = async () => {
-  const client = await pool.connect();
+  let client;
   try {
+    client = await pool.connect();
     await client.query('BEGIN');
 
     // 1. Warehouses
@@ -105,9 +106,23 @@ const initDb = async () => {
         grand_total NUMERIC(12, 2) DEFAULT 0,
         total_profit NUMERIC(12, 2) DEFAULT 0,
         photo_url TEXT,
+        to_details TEXT,
+        discount_amount NUMERIC(12, 2) DEFAULT 0,
+        tax_rate NUMERIC(5, 2) DEFAULT 0,
+        tax_amount NUMERIC(12, 2) DEFAULT 0,
+        payment_method VARCHAR(50) DEFAULT 'CASH',
+        payment_status VARCHAR(30) DEFAULT 'PAID',
+        notes TEXT,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS to_details TEXT;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS discount_amount NUMERIC(12, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS tax_amount NUMERIC(12, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50) DEFAULT 'CASH';`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) DEFAULT 'PAID';`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT;`);
 
     // 7. Invoice Items
     await client.query(`
@@ -155,10 +170,14 @@ const initDb = async () => {
     await client.query('COMMIT');
     console.log('Database tables initialized successfully.');
   } catch (err) {
-    await client.query('ROLLBACK');
+    if (client) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
     console.error('Error initializing database:', err);
   } finally {
-    client.release();
+    if (client) {
+      client.release();
+    }
   }
 };
 
