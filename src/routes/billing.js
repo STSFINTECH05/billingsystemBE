@@ -238,6 +238,11 @@ router.post('/invoices', async (req, res) => {
     customer_name,
     customer_phone,
     to_details,
+    area,
+    customer_gstin,
+    is_inter_state,
+    is_gst_invoice,
+    cash_discount,
     rate_type,
     discount_amount,
     tax_rate,
@@ -256,7 +261,14 @@ router.post('/invoices', async (req, res) => {
   try {
     await client.query('BEGIN');
 
-    // Compute exact line totals & profit from item data
+    // Snapshot current business settings for historical invoice fidelity
+    const settingsRes = await client.query('SELECT * FROM business_settings WHERE id = 1');
+    const businessSnapshot = settingsRes.rows[0] || null;
+    const resolvedIsGstInvoice = is_gst_invoice !== undefined
+      ? Boolean(is_gst_invoice)
+      : (businessSnapshot ? Boolean(businessSnapshot.gst_enabled) : true);
+
+    // Compute exact line totals & profit from item data (existing engine untouched)
     let computedSubtotal = 0;
     let computedItemProfit = 0;
     const normalizedItems = [];
@@ -275,6 +287,15 @@ router.post('/invoices', async (req, res) => {
       computedSubtotal += lineTotal;
       computedItemProfit += lineProfit;
 
+      let prodMeta = null;
+      if (rawItem.product_id) {
+        const prodMetaRes = await client.query(
+          `SELECT hsn_code, mrp, pcs_per_case, gst_percent FROM products WHERE id = $1`,
+          [rawItem.product_id]
+        );
+        prodMeta = prodMetaRes.rows[0] || null;
+      }
+
       if (rawItem.product_id && warehouse_id) {
         const stockRes = await client.query(
           `SELECT quantity FROM warehouse_stock WHERE warehouse_id = $1 AND product_id = $2 FOR UPDATE`,
@@ -289,6 +310,23 @@ router.post('/invoices', async (req, res) => {
         }
       }
 
+      const itemHsn = rawItem.hsn_code !== undefined ? rawItem.hsn_code : (prodMeta?.hsn_code || null);
+      const itemMrp = rawItem.mrp !== undefined ? rawItem.mrp : (prodMeta?.mrp ?? null);
+      const itemGst = rawItem.gst_percent !== undefined ? parseFloat(rawItem.gst_percent || 0) : parseFloat(prodMeta?.gst_percent || 0);
+      const pcsPerCase = parseInt(prodMeta?.pcs_per_case || 0, 10);
+      const itemCaseCount = rawItem.case_count !== undefined
+        ? parseInt(rawItem.case_count || 0, 10)
+        : (pcsPerCase > 0 ? Math.floor(qty / pcsPerCase) : 0);
+      const itemPcsCount = rawItem.pcs_count !== undefined
+        ? parseInt(rawItem.pcs_count || 0, 10)
+        : (pcsPerCase > 0 ? qty % pcsPerCase : qty);
+      const itemFreeQty = Math.max(0, parseInt(rawItem.free_qty || 0, 10) || 0);
+      const itemDiscPct = Math.max(0, parseFloat(rawItem.disc_percent || 0) || 0);
+      const itemNetRate = rawItem.net_rate !== undefined ? parseFloat(rawItem.net_rate || appliedRate) : appliedRate;
+      const itemTaxable = rawItem.taxable_amount !== undefined
+        ? parseFloat(rawItem.taxable_amount)
+        : (itemGst > 0 ? parseFloat((lineTotal / (1 + itemGst / 100)).toFixed(2)) : lineTotal);
+
       normalizedItems.push({
         product_id: rawItem.product_id || null,
         item_title: rawItem.item_title,
@@ -296,7 +334,16 @@ router.post('/invoices', async (req, res) => {
         buy_rate: buyRate,
         applied_rate: appliedRate,
         line_total: lineTotal,
-        line_profit: lineProfit
+        line_profit: lineProfit,
+        hsn_code: itemHsn || null,
+        mrp: itemMrp !== null && itemMrp !== '' ? parseFloat(itemMrp) : null,
+        case_count: itemCaseCount,
+        pcs_count: itemPcsCount,
+        free_qty: itemFreeQty,
+        disc_percent: itemDiscPct,
+        gst_percent: itemGst,
+        taxable_amount: itemTaxable,
+        net_rate: itemNetRate
       });
     }
 
@@ -306,6 +353,9 @@ router.post('/invoices', async (req, res) => {
     const computedTaxAmount = parseFloat(((taxableBase * parsedTaxRate) / 100).toFixed(2));
     const computedGrandTotal = parseFloat((taxableBase + computedTaxAmount).toFixed(2));
     const computedTotalProfit = parseFloat((computedItemProfit - discount).toFixed(2));
+    const computedNetAmount = Math.round(computedGrandTotal);
+    const computedRoundOff = parseFloat((computedNetAmount - computedGrandTotal).toFixed(2));
+    const resolvedCashDiscount = cash_discount !== undefined ? parseFloat(cash_discount || 0) : discount;
 
     // Generate unique Invoice Number INV-XXXX
     const maxRes = await client.query('SELECT COALESCE(MAX(id), 0) AS max_id FROM invoices');
@@ -315,10 +365,12 @@ router.post('/invoices', async (req, res) => {
     const invRes = await client.query(
       `INSERT INTO invoices (
          invoice_number, warehouse_id, customer_id, customer_name, customer_phone,
-         to_details, rate_type, subtotal, discount_amount, tax_rate, tax_amount,
-         grand_total, total_profit, payment_method, payment_status, notes, photo_url
+         to_details, area, customer_gstin, is_inter_state, is_gst_invoice,
+         rate_type, subtotal, discount_amount, cash_discount, tax_rate, tax_amount,
+         grand_total, round_off, net_amount, total_profit, payment_method, payment_status,
+         notes, photo_url, business_snapshot
        )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
        RETURNING *`,
       [
         invoice_number,
@@ -327,17 +379,25 @@ router.post('/invoices', async (req, res) => {
         customer_name || null,
         customer_phone || null,
         to_details || null,
+        area || null,
+        customer_gstin ? String(customer_gstin).trim().toUpperCase() : null,
+        Boolean(is_inter_state),
+        resolvedIsGstInvoice,
         rate_type || 'REGULAR',
         computedSubtotal.toFixed(2),
         discount.toFixed(2),
+        resolvedCashDiscount.toFixed(2),
         parsedTaxRate.toFixed(2),
         computedTaxAmount.toFixed(2),
         computedGrandTotal.toFixed(2),
+        computedRoundOff.toFixed(2),
+        computedNetAmount.toFixed(2),
         computedTotalProfit.toFixed(2),
         payment_method || 'CASH',
         payment_status || 'PAID',
         notes || null,
-        photo_url || null
+        photo_url || null,
+        businessSnapshot ? JSON.stringify(businessSnapshot) : null
       ]
     );
     const invoiceId = invRes.rows[0].id;
@@ -345,9 +405,15 @@ router.post('/invoices', async (req, res) => {
     const insertedItems = [];
     for (const item of normalizedItems) {
       const itemRes = await client.query(
-        `INSERT INTO invoice_items (invoice_id, product_id, item_title, qty, buy_rate, applied_rate, line_total, line_profit)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
-        [invoiceId, item.product_id, item.item_title, item.qty, item.buy_rate, item.applied_rate, item.line_total, item.line_profit]
+        `INSERT INTO invoice_items (
+           invoice_id, product_id, item_title, qty, buy_rate, applied_rate, line_total, line_profit,
+           hsn_code, mrp, case_count, pcs_count, free_qty, disc_percent, gst_percent, taxable_amount, net_rate
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING *`,
+        [
+          invoiceId, item.product_id, item.item_title, item.qty, item.buy_rate, item.applied_rate, item.line_total, item.line_profit,
+          item.hsn_code, item.mrp, item.case_count, item.pcs_count, item.free_qty, item.disc_percent, item.gst_percent, item.taxable_amount, item.net_rate
+        ]
       );
       insertedItems.push(itemRes.rows[0]);
 

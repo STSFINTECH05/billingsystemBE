@@ -20,12 +20,12 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const { name, phone, customer_type, address } = req.body;
+  const { name, phone, customer_type, address, area, gstin, state } = req.body;
   try {
     const result = await pool.query(
-      `INSERT INTO customers (name, phone, customer_type, address)
-       VALUES ($1, $2, $3, $4) RETURNING *`,
-      [name, phone, customer_type || 'REGULAR', address]
+      `INSERT INTO customers (name, phone, customer_type, address, area, gstin, state)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [name, phone, customer_type || 'REGULAR', address, area || null, gstin ? String(gstin).trim().toUpperCase() : null, state || null]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -35,11 +35,11 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, phone, customer_type, address } = req.body;
+  const { name, phone, customer_type, address, area, gstin, state } = req.body;
   try {
     const result = await pool.query(
-      `UPDATE customers SET name=$1, phone=$2, customer_type=$3, address=$4 WHERE id=$5 RETURNING *`,
-      [name, phone, customer_type, address, id]
+      `UPDATE customers SET name=$1, phone=$2, customer_type=$3, address=$4, area=$5, gstin=$6, state=$7 WHERE id=$8 RETURNING *`,
+      [name, phone, customer_type, address, area || null, gstin ? String(gstin).trim().toUpperCase() : null, state || null, id]
     );
     res.json(result.rows[0]);
   } catch (err) {

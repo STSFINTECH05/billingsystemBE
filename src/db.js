@@ -44,12 +44,20 @@ const initDb = async () => {
         sell_rate NUMERIC(10, 2) DEFAULT 0,
         fav_rate NUMERIC(10, 2) DEFAULT 0,
         image_url TEXT,
+        hsn_code VARCHAR(30),
+        mrp NUMERIC(10, 2),
+        pcs_per_case INT DEFAULT 0,
+        gst_percent NUMERIC(5, 2) DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
 
-    // Ensure code column exists for existing DBs
+    // Ensure columns exist for existing DBs
     await client.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS code VARCHAR(60) UNIQUE;`);
+    await client.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(30);`);
+    await client.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS mrp NUMERIC(10, 2);`);
+    await client.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS pcs_per_case INT DEFAULT 0;`);
+    await client.query(`ALTER TABLE products ADD COLUMN IF NOT EXISTS gst_percent NUMERIC(5, 2) DEFAULT 0;`);
 
     // 3. Warehouse Stock
     await client.query(`
@@ -70,9 +78,15 @@ const initDb = async () => {
         phone VARCHAR(50),
         customer_type VARCHAR(20) DEFAULT 'REGULAR',
         address TEXT,
+        area VARCHAR(120),
+        gstin VARCHAR(20),
+        state VARCHAR(100),
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS area VARCHAR(120);`);
+    await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS gstin VARCHAR(20);`);
+    await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS state VARCHAR(100);`);
 
     // 5. Staff
     await client.query(`
@@ -80,6 +94,7 @@ const initDb = async () => {
         id SERIAL PRIMARY KEY,
         name VARCHAR(255) NOT NULL,
         phone VARCHAR(50) UNIQUE NOT NULL,
+        username VARCHAR(100) UNIQUE,
         role VARCHAR(50) DEFAULT 'CASHIER',
         warehouse_id INT REFERENCES warehouses(id) ON DELETE SET NULL,
         password_hash TEXT,
@@ -89,6 +104,7 @@ const initDb = async () => {
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
     `);
+    await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS username VARCHAR(100) UNIQUE;`);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS is_subscribed BOOLEAN DEFAULT FALSE;`);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS subscribed_at TIMESTAMP;`);
 
@@ -123,6 +139,14 @@ const initDb = async () => {
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_method VARCHAR(50) DEFAULT 'CASH';`);
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS payment_status VARCHAR(30) DEFAULT 'PAID';`);
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS notes TEXT;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS area VARCHAR(120);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS customer_gstin VARCHAR(20);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_inter_state BOOLEAN DEFAULT FALSE;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS is_gst_invoice BOOLEAN DEFAULT TRUE;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS cash_discount NUMERIC(12, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS round_off NUMERIC(10, 2);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS net_amount NUMERIC(12, 2);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS business_snapshot JSONB;`);
 
     // 7. Invoice Items
     await client.query(`
@@ -135,8 +159,56 @@ const initDb = async () => {
         buy_rate NUMERIC(12, 2) DEFAULT 0,
         applied_rate NUMERIC(12, 2) DEFAULT 0,
         line_total NUMERIC(12, 2) DEFAULT 0,
-        line_profit NUMERIC(12, 2) DEFAULT 0
+        line_profit NUMERIC(12, 2) DEFAULT 0,
+        hsn_code VARCHAR(30),
+        mrp NUMERIC(10, 2),
+        case_count INT DEFAULT 0,
+        pcs_count INT DEFAULT 0,
+        free_qty INT DEFAULT 0,
+        disc_percent NUMERIC(5, 2) DEFAULT 0,
+        gst_percent NUMERIC(5, 2) DEFAULT 0,
+        taxable_amount NUMERIC(12, 2),
+        net_rate NUMERIC(12, 2)
       );
+    `);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS hsn_code VARCHAR(30);`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS mrp NUMERIC(10, 2);`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS case_count INT DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS pcs_count INT DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS free_qty INT DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS disc_percent NUMERIC(5, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS gst_percent NUMERIC(5, 2) DEFAULT 0;`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS taxable_amount NUMERIC(12, 2);`);
+    await client.query(`ALTER TABLE invoice_items ADD COLUMN IF NOT EXISTS net_rate NUMERIC(12, 2);`);
+
+    // 10. Business & Invoice Settings
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS business_settings (
+        id SERIAL PRIMARY KEY,
+        business_name VARCHAR(255) DEFAULT '',
+        logo_url TEXT,
+        address TEXT DEFAULT '',
+        city_state_pin VARCHAR(255) DEFAULT '',
+        mobile VARCHAR(50) DEFAULT '',
+        email VARCHAR(120) DEFAULT '',
+        gstin VARCHAR(20) DEFAULT '',
+        bank_holder VARCHAR(255) DEFAULT '',
+        bank_account_no VARCHAR(80) DEFAULT '',
+        bank_ifsc VARCHAR(20) DEFAULT '',
+        bank_micr VARCHAR(30) DEFAULT '',
+        bank_name VARCHAR(150) DEFAULT '',
+        bank_branch VARCHAR(150) DEFAULT '',
+        invoice_footer TEXT DEFAULT '',
+        signature_name VARCHAR(255) DEFAULT '',
+        paper_orientation VARCHAR(20) DEFAULT 'landscape',
+        gst_enabled BOOLEAN DEFAULT TRUE,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.query(`
+      INSERT INTO business_settings (id, paper_orientation, gst_enabled)
+      VALUES (1, 'landscape', TRUE)
+      ON CONFLICT (id) DO NOTHING;
     `);
 
     // 8. Staff Helpers

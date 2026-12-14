@@ -51,7 +51,7 @@ router.get('/', async (req, res) => {
 
 // POST new product
 router.post('/', async (req, res) => {
-  const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, initial_stock, stock_quantity } = req.body;
+  const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, initial_stock, stock_quantity, hsn_code, mrp, pcs_per_case, gst_percent } = req.body;
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
   if (!cleanTitle) {
     return res.status(400).json({ error: 'Product name is required' });
@@ -62,14 +62,18 @@ router.post('/', async (req, res) => {
   const favRate = Math.max(0, parseFloat(fav_rate !== undefined && fav_rate !== '' ? fav_rate : sellRate) || 0);
   const initialQty = Math.max(0, parseInt(initial_stock !== undefined && initial_stock !== '' ? initial_stock : (stock_quantity || 0), 10) || 0);
   const cleanCode = normalizeCode(code);
+  const cleanHsn = normalizeCode(hsn_code);
+  const parsedMrp = mrp !== undefined && mrp !== null && mrp !== '' ? Math.max(0, parseFloat(mrp) || 0) : null;
+  const parsedPcsPerCase = Math.max(0, parseInt(pcs_per_case || 0, 10) || 0);
+  const parsedGst = Math.max(0, parseFloat(gst_percent || 0) || 0);
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
     const prodRes = await client.query(
-      `INSERT INTO products (code, title, category, buy_rate, sell_rate, fav_rate, image_url)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [cleanCode, cleanTitle, category || 'General', buyRate, sellRate, favRate, image_url || null]
+      `INSERT INTO products (code, title, category, buy_rate, sell_rate, fav_rate, image_url, hsn_code, mrp, pcs_per_case, gst_percent)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING *`,
+      [cleanCode, cleanTitle, category || 'General', buyRate, sellRate, favRate, image_url || null, cleanHsn, parsedMrp, parsedPcsPerCase, parsedGst]
     );
     const product = prodRes.rows[0];
 
@@ -108,7 +112,7 @@ router.post('/', async (req, res) => {
 // PUT update product
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, stock_quantity } = req.body;
+  const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, stock_quantity, hsn_code, mrp, pcs_per_case, gst_percent } = req.body;
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
   if (!cleanTitle) {
     return res.status(400).json({ error: 'Product name is required' });
@@ -118,23 +122,43 @@ router.put('/:id', async (req, res) => {
   const sellRate = Math.max(0, parseFloat(sell_rate || 0) || 0);
   const favRate = Math.max(0, parseFloat(fav_rate !== undefined && fav_rate !== '' ? fav_rate : sellRate) || 0);
   const cleanCode = code !== undefined ? normalizeCode(code) : undefined;
+  const cleanHsn = hsn_code !== undefined ? normalizeCode(hsn_code) : undefined;
+  const parsedMrp = mrp !== undefined ? (mrp !== null && mrp !== '' ? Math.max(0, parseFloat(mrp) || 0) : null) : undefined;
+  const parsedPcsPerCase = pcs_per_case !== undefined ? Math.max(0, parseInt(pcs_per_case || 0, 10) || 0) : undefined;
+  const parsedGst = gst_percent !== undefined ? Math.max(0, parseFloat(gst_percent || 0) || 0) : undefined;
 
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    const result = cleanCode !== undefined
-      ? await client.query(
-          `UPDATE products
-           SET code=$1, title=$2, category=$3, buy_rate=$4, sell_rate=$5, fav_rate=$6, image_url=$7
-           WHERE id=$8 RETURNING *`,
-          [cleanCode, cleanTitle, category || 'General', buyRate, sellRate, favRate, image_url || null, id]
-        )
-      : await client.query(
-          `UPDATE products
-           SET title=$1, category=$2, buy_rate=$3, sell_rate=$4, fav_rate=$5, image_url=$6
-           WHERE id=$7 RETURNING *`,
-          [cleanTitle, category || 'General', buyRate, sellRate, favRate, image_url || null, id]
-        );
+    const result = await client.query(
+      `UPDATE products
+       SET code = CASE WHEN $1::boolean THEN $2 ELSE code END,
+           title = $3,
+           category = $4,
+           buy_rate = $5,
+           sell_rate = $6,
+           fav_rate = $7,
+           image_url = $8,
+           hsn_code = CASE WHEN $9::boolean THEN $10 ELSE hsn_code END,
+           mrp = CASE WHEN $11::boolean THEN $12 ELSE mrp END,
+           pcs_per_case = CASE WHEN $13::boolean THEN $14 ELSE pcs_per_case END,
+           gst_percent = CASE WHEN $15::boolean THEN $16 ELSE gst_percent END
+       WHERE id = $17 RETURNING *`,
+      [
+        cleanCode !== undefined, cleanCode ?? null,
+        cleanTitle,
+        category || 'General',
+        buyRate,
+        sellRate,
+        favRate,
+        image_url || null,
+        cleanHsn !== undefined, cleanHsn ?? null,
+        parsedMrp !== undefined, parsedMrp ?? null,
+        parsedPcsPerCase !== undefined, parsedPcsPerCase ?? 0,
+        parsedGst !== undefined, parsedGst ?? 0,
+        id
+      ]
+    );
 
     if (result.rows.length === 0) {
       await client.query('ROLLBACK');
