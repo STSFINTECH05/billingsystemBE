@@ -45,6 +45,7 @@ app.use('/api/customers', require('./routes/customers'));
 app.use('/api/staff', require('./routes/staff'));
 app.use('/api/billing', require('./routes/billing'));
 app.use('/api/helpers', require('./routes/helpers'));
+app.use('/api/staff-orders', require('./routes/staffOrders'));
 app.use('/api/settings', require('./routes/settings'));
 
 const PORT = process.env.PORT || 5000;

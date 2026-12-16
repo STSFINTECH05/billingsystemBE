@@ -239,6 +239,23 @@ const initDb = async () => {
       );
     `);
 
+    // 10. Staff Orders
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS staff_orders (
+        id SERIAL PRIMARY KEY,
+        staff_id INTEGER,
+        staff_name VARCHAR(255),
+        staff_phone VARCHAR(50),
+        native VARCHAR(255),
+        shop_name VARCHAR(255),
+        shop_owner_info VARCHAR(255),
+        items JSONB NOT NULL DEFAULT '[]',
+        status VARCHAR(50) NOT NULL DEFAULT 'PENDING',
+        created_at TIMESTAMP DEFAULT NOW(),
+        updated_at TIMESTAMP DEFAULT NOW()
+      );
+    `);
+
     await client.query('COMMIT');
     console.log('Database tables initialized successfully.');
   } catch (err) {
