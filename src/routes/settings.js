@@ -1,12 +1,25 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
 
 const GSTIN_REGEX = /^[0-9A-Za-z]{15}$/;
 const IFSC_REGEX = /^[A-Za-z]{4}0[0-9A-Za-z]{6}$/;
 
-// GET /api/settings
-router.get('/', async (req, res) => {
+// GET /api/settings/public - Non-sensitive branding for Login/Landing screen
+router.get('/public', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT business_name, logo_url, city_state_pin FROM business_settings WHERE id = 1'
+    );
+    res.json(result.rows[0] || { business_name: '', logo_url: '', city_state_pin: '' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// GET /api/settings (Authenticated users for POS FROM block & Invoice printing)
+router.get('/', authenticateToken, async (req, res) => {
   try {
     const result = await pool.query('SELECT * FROM business_settings WHERE id = 1');
     if (result.rows.length === 0) {
@@ -37,8 +50,8 @@ router.get('/', async (req, res) => {
   }
 });
 
-// PUT /api/settings
-router.put('/', async (req, res) => {
+// PUT /api/settings (Admin only)
+router.put('/', authenticateToken, requireAdmin, async (req, res) => {
   const {
     business_name = '',
     logo_url = '',

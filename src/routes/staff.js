@@ -2,6 +2,10 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const { pool } = require('../db');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
+
+router.use(authenticateToken);
+router.use(requireAdmin);
 
 const normalizeOptional = (val) => {
   if (val === undefined || val === null) return null;
@@ -12,7 +16,7 @@ const normalizeOptional = (val) => {
 router.get('/', async (req, res) => {
   try {
     const result = await pool.query(`
-      SELECT s.id, s.name, s.phone, s.username, s.role, s.warehouse_id, s.is_active, s.created_at, w.name as warehouse_name
+      SELECT s.id, s.name, s.phone, s.username, s.email, s.role, s.warehouse_id, s.is_active, s.created_at, w.name as warehouse_name
       FROM staff s
       LEFT JOIN warehouses w ON s.warehouse_id = w.id
       ORDER BY s.id ASC
@@ -24,10 +28,11 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const { name, phone, username, role, warehouse_id, password, is_active } = req.body;
+  const { name, phone, username, email, role, warehouse_id, password, is_active } = req.body;
   const cleanName = typeof name === 'string' ? name.trim() : '';
   const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
   const cleanUsername = normalizeOptional(username);
+  const cleanEmail = normalizeOptional(email);
 
   if (!cleanName || !cleanPhone) {
     return res.status(400).json({ error: 'Name and mobile number are required' });
@@ -39,10 +44,10 @@ router.post('/', async (req, res) => {
   try {
     const password_hash = await bcrypt.hash(password, 10);
     const result = await pool.query(
-      `INSERT INTO staff (name, phone, username, role, warehouse_id, password_hash, is_active)
-       VALUES ($1, $2, $3, $4, $5, $6, COALESCE($7, true))
-       RETURNING id, name, phone, username, role, warehouse_id, is_active, created_at`,
-      [cleanName, cleanPhone, cleanUsername, role || 'CASHIER', warehouse_id || null, password_hash, is_active]
+      `INSERT INTO staff (name, phone, username, email, role, warehouse_id, password_hash, is_active)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, true))
+       RETURNING id, name, phone, username, email, role, warehouse_id, is_active, created_at`,
+      [cleanName, cleanPhone, cleanUsername, cleanEmail, role || 'CASHIER', warehouse_id || null, password_hash, is_active]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
@@ -55,10 +60,11 @@ router.post('/', async (req, res) => {
 
 router.put('/:id', async (req, res) => {
   const { id } = req.params;
-  const { name, phone, username, role, warehouse_id, password, is_active } = req.body;
+  const { name, phone, username, email, role, warehouse_id, password, is_active } = req.body;
   const cleanName = typeof name === 'string' ? name.trim() : '';
   const cleanPhone = typeof phone === 'string' ? phone.trim() : '';
   const cleanUsername = username !== undefined ? normalizeOptional(username) : undefined;
+  const cleanEmail = email !== undefined ? normalizeOptional(email) : undefined;
 
   if (!cleanName || !cleanPhone) {
     return res.status(400).json({ error: 'Name and mobile number are required' });
@@ -71,15 +77,18 @@ router.put('/:id', async (req, res) => {
       query = `UPDATE staff
                SET name=$1, phone=$2,
                    username = CASE WHEN $3::boolean THEN $4 ELSE username END,
-                   role=$5, warehouse_id=$6, password_hash=$7,
-                   is_active = COALESCE($8, is_active)
-               WHERE id=$9
-               RETURNING id, name, phone, username, role, warehouse_id, is_active, created_at`;
+                   email = CASE WHEN $5::boolean THEN $6 ELSE email END,
+                   role=$7, warehouse_id=$8, password_hash=$9,
+                   is_active = COALESCE($10, is_active)
+               WHERE id=$11
+               RETURNING id, name, phone, username, email, role, warehouse_id, is_active, created_at`;
       params = [
         cleanName,
         cleanPhone,
         cleanUsername !== undefined,
         cleanUsername ?? null,
+        cleanEmail !== undefined,
+        cleanEmail ?? null,
         role || 'CASHIER',
         warehouse_id || null,
         password_hash,
@@ -90,15 +99,18 @@ router.put('/:id', async (req, res) => {
       query = `UPDATE staff
                SET name=$1, phone=$2,
                    username = CASE WHEN $3::boolean THEN $4 ELSE username END,
-                   role=$5, warehouse_id=$6,
-                   is_active = COALESCE($7, is_active)
-               WHERE id=$8
-               RETURNING id, name, phone, username, role, warehouse_id, is_active, created_at`;
+                   email = CASE WHEN $5::boolean THEN $6 ELSE email END,
+                   role=$7, warehouse_id=$8,
+                   is_active = COALESCE($9, is_active)
+               WHERE id=$10
+               RETURNING id, name, phone, username, email, role, warehouse_id, is_active, created_at`;
       params = [
         cleanName,
         cleanPhone,
         cleanUsername !== undefined,
         cleanUsername ?? null,
+        cleanEmail !== undefined,
+        cleanEmail ?? null,
         role || 'CASHIER',
         warehouse_id || null,
         is_active === undefined ? null : Boolean(is_active),

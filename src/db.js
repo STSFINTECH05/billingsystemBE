@@ -87,6 +87,7 @@ const initDb = async () => {
     await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS area VARCHAR(120);`);
     await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS gstin VARCHAR(20);`);
     await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS state VARCHAR(100);`);
+    await client.query(`ALTER TABLE customers ADD COLUMN IF NOT EXISTS email VARCHAR(150);`);
 
     // 5. Staff
     await client.query(`
@@ -95,6 +96,7 @@ const initDb = async () => {
         name VARCHAR(255) NOT NULL,
         phone VARCHAR(50) UNIQUE NOT NULL,
         username VARCHAR(100) UNIQUE,
+        email VARCHAR(150),
         role VARCHAR(50) DEFAULT 'CASHIER',
         warehouse_id INT REFERENCES warehouses(id) ON DELETE SET NULL,
         password_hash TEXT,
@@ -105,6 +107,7 @@ const initDb = async () => {
       );
     `);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS username VARCHAR(100) UNIQUE;`);
+    await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS email VARCHAR(150);`);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS is_subscribed BOOLEAN DEFAULT FALSE;`);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS subscribed_at TIMESTAMP;`);
 
@@ -147,6 +150,24 @@ const initDb = async () => {
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS round_off NUMERIC(10, 2);`);
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS net_amount NUMERIC(12, 2);`);
     await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS business_snapshot JSONB;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS approval_status VARCHAR(40) NOT NULL DEFAULT 'APPROVED';`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS created_by_staff_id INT REFERENCES staff(id) ON DELETE SET NULL;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS created_by_name VARCHAR(255);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS created_by_role VARCHAR(40) DEFAULT 'ADMIN';`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS submitted_at TIMESTAMP;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS resubmitted_at TIMESTAMP;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS submission_count INT DEFAULT 1;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS approved_by_name VARCHAR(255);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS approved_at TIMESTAMP;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS rejected_by_name VARCHAR(255);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS rejected_at TIMESTAMP;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS rejection_reason TEXT;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sent_to_customer_at TIMESTAMP;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sent_by_name VARCHAR(255);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sent_channel VARCHAR(50);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS sent_notes TEXT;`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS customer_email VARCHAR(150);`);
+    await client.query(`ALTER TABLE invoices ADD COLUMN IF NOT EXISTS stock_deducted BOOLEAN NOT NULL DEFAULT TRUE;`);
 
     // 7. Invoice Items
     await client.query(`
@@ -255,6 +276,45 @@ const initDb = async () => {
         updated_at TIMESTAMP DEFAULT NOW()
       );
     `);
+
+    // 11. Bill Approval Audit Logs
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS bill_audit_logs (
+        id SERIAL PRIMARY KEY,
+        invoice_id INT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+        action VARCHAR(60) NOT NULL,
+        actor_id VARCHAR(60),
+        actor_name VARCHAR(255) NOT NULL,
+        actor_role VARCHAR(40) NOT NULL,
+        reason TEXT,
+        details JSONB,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_bill_audit_logs_invoice_id ON bill_audit_logs(invoice_id);`);
+
+    // 12. In-App Notifications
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id SERIAL PRIMARY KEY,
+        recipient_role VARCHAR(30) NOT NULL,
+        recipient_user_id INT REFERENCES staff(id) ON DELETE CASCADE,
+        type VARCHAR(60) NOT NULL,
+        title VARCHAR(255) NOT NULL,
+        message TEXT NOT NULL,
+        invoice_id INT REFERENCES invoices(id) ON DELETE CASCADE,
+        invoice_number VARCHAR(100),
+        staff_name VARCHAR(255),
+        customer_name VARCHAR(255),
+        bill_amount NUMERIC(12, 2) DEFAULT 0,
+        rejection_reason TEXT,
+        submitted_at TIMESTAMP,
+        is_read BOOLEAN NOT NULL DEFAULT FALSE,
+        read_at TIMESTAMP,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+    `);
+    await client.query(`CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_role, recipient_user_id, is_read, created_at DESC);`);
 
     await client.query('COMMIT');
     console.log('Database tables initialized successfully.');

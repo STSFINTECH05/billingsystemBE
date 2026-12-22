@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
+
+router.use(authenticateToken);
 
 // POST a new staff order
 router.post('/', async (req, res) => {
@@ -38,8 +41,8 @@ router.get('/', async (req, res) => {
   }
 });
 
-// PATCH status
-router.patch('/:id/status', async (req, res) => {
+// PATCH status (Admin only)
+router.patch('/:id/status', requireAdmin, async (req, res) => {
   const { status } = req.body;
   if (!['CONFIRMED', 'REJECTED'].includes(status)) {
     return res.status(400).json({ error: 'Invalid status' });

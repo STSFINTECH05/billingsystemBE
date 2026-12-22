@@ -3,6 +3,9 @@ const router = express.Router();
 const multer = require('multer');
 const xlsx = require('xlsx');
 const { pool } = require('../db');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
+
+router.use(authenticateToken);
 
 const upload = multer({ storage: multer.memoryStorage() });
 
@@ -17,7 +20,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST new warehouse
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
   const { name, code, location, manager_name, phone, is_active } = req.body;
   try {
     const result = await pool.query(
@@ -37,7 +40,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update warehouse
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { name, code, location, manager_name, phone, is_active } = req.body;
   try {
@@ -54,7 +57,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE warehouse
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM warehouses WHERE id = $1', [req.params.id]);
     res.json({ message: 'Warehouse deleted' });
@@ -64,7 +67,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // GET /api/warehouses/:id/products (Warehouse specific product listing)
-router.get('/:id/products', async (req, res) => {
+router.get('/:id/products', requireAdmin, async (req, res) => {
   try {
     const result = await pool.query(
       `SELECT p.*, COALESCE(ws.quantity, 0) as quantity
@@ -80,7 +83,7 @@ router.get('/:id/products', async (req, res) => {
 });
 
 // PUT /api/warehouses/:id/products/:productId (Inline edit product/stock)
-router.put('/:id/products/:productId', async (req, res) => {
+router.put('/:id/products/:productId', requireAdmin, async (req, res) => {
   const { id: warehouse_id, productId } = req.params;
   const { title, category, buy_rate, sell_rate, fav_rate, quantity } = req.body;
   const client = await pool.connect();
@@ -113,7 +116,7 @@ router.put('/:id/products/:productId', async (req, res) => {
 });
 
 // POST /api/warehouses/:id/upload-excel (Excel Product & Stock Upload)
-router.post('/:id/upload-excel', upload.single('file'), async (req, res) => {
+router.post('/:id/upload-excel', requireAdmin, upload.single('file'), async (req, res) => {
   const { id: warehouse_id } = req.params;
   if (!req.file) return res.status(400).json({ error: "No file uploaded" });
 

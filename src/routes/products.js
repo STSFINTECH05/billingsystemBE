@@ -1,6 +1,9 @@
 const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
+const { authenticateToken, requireAdmin } = require('../middleware/auth');
+
+router.use(authenticateToken);
 
 const normalizeCode = (code) => {
   if (code === undefined || code === null) return null;
@@ -50,7 +53,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST new product
-router.post('/', async (req, res) => {
+router.post('/', requireAdmin, async (req, res) => {
   const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, initial_stock, stock_quantity, hsn_code, mrp, pcs_per_case, gst_percent } = req.body;
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
   if (!cleanTitle) {
@@ -110,7 +113,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update product
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAdmin, async (req, res) => {
   const { id } = req.params;
   const { code, title, category, buy_rate, sell_rate, fav_rate, image_url, warehouse_id, stock_quantity, hsn_code, mrp, pcs_per_case, gst_percent } = req.body;
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
@@ -192,7 +195,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE product
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAdmin, async (req, res) => {
   try {
     await pool.query('DELETE FROM products WHERE id = $1', [req.params.id]);
     res.json({ message: 'Product deleted' });
