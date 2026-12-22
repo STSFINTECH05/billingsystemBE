@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { pool } = require('../db');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
-const { sendNotificationEmail } = require('../utils/mailer');
+const { broadcastNotification } = require('../utils/notificationHub');
 
 router.use(authenticateToken);
 
@@ -89,14 +89,6 @@ const createInAppNotification = async (
     ]
   );
   return res.rows[0];
-};
-
-const getAdminEmailTarget = async () => {
-  if (process.env.ADMIN_EMAIL && process.env.ADMIN_EMAIL.trim()) {
-    return process.env.ADMIN_EMAIL.trim();
-  }
-  const res = await pool.query(`SELECT email FROM business_settings WHERE id = 1`);
-  return res.rows[0]?.email?.trim() || null;
 };
 
 const computeNormalizedInvoiceData = async (client, body, warehouseId, { validateStock = true } = {}) => {
@@ -630,6 +622,7 @@ router.post('/invoices', async (req, res) => {
       },
     });
 
+    let createdNotification = null;
     if (isAdminUser) {
       await addAuditLog(client, {
         invoiceId: createdInv.id,
@@ -649,30 +642,22 @@ router.post('/invoices', async (req, res) => {
         details: { status: 'PENDING_APPROVAL' },
       });
 
-      await createInAppNotification(client, {
+      createdNotification = await createInAppNotification(client, {
         recipientRole: 'ADMIN',
         recipientUserId: null,
         type: 'BILL_SUBMITTED',
         title: `New Bill Pending Approval: ${createdInv.invoice_number}`,
-        message: `${req.user.name} submitted bill ${createdInv.invoice_number} for ${createdInv.customer_name || 'Walk-in Guest'} (₹${parseFloat(createdInv.grand_total).toFixed(2)})`,
+        message: `${req.user.name} generated bill ${createdInv.invoice_number} for ${createdInv.customer_name || 'Walk-in Guest'} (₹${parseFloat(createdInv.grand_total).toFixed(2)})`,
         invoice: createdInv,
         submittedAt: now,
       });
     }
 
     await client.query('COMMIT');
-
     await attachItemsAndLogsToInvoices([createdInv]);
 
-    if (!isAdminUser) {
-      const adminEmail = await getAdminEmailTarget();
-      if (adminEmail) {
-        sendNotificationEmail({
-          to: adminEmail,
-          subject: `[Bill Approval Required] ${createdInv.invoice_number} - ₹${parseFloat(createdInv.grand_total).toFixed(2)}`,
-          text: `Bill ${createdInv.invoice_number} was submitted by ${req.user.name} for customer ${createdInv.customer_name} (Amount: ₹${parseFloat(createdInv.grand_total).toFixed(2)}) on ${now.toLocaleString('en-IN')}.`,
-        }).catch(() => {});
-      }
+    if (createdNotification) {
+      broadcastNotification(createdNotification);
     }
 
     res.status(201).json(createdInv);
@@ -752,9 +737,9 @@ router.post('/invoices/:id/approve', requireAdmin, async (req, res) => {
       details: { stock_deducted: true },
     });
 
-    let staffEmail = null;
+    let createdNotification = null;
     if (updatedInv.created_by_staff_id) {
-      await createInAppNotification(client, {
+      createdNotification = await createInAppNotification(client, {
         recipientRole: 'STAFF',
         recipientUserId: updatedInv.created_by_staff_id,
         type: 'BILL_APPROVED',
@@ -763,20 +748,13 @@ router.post('/invoices/:id/approve', requireAdmin, async (req, res) => {
         invoice: updatedInv,
         submittedAt: updatedInv.approved_at,
       });
-
-      const staffRes = await client.query(`SELECT email FROM staff WHERE id = $1`, [updatedInv.created_by_staff_id]);
-      staffEmail = staffRes.rows[0]?.email?.trim() || null;
     }
 
     await client.query('COMMIT');
     await attachItemsAndLogsToInvoices([updatedInv]);
 
-    if (staffEmail) {
-      sendNotificationEmail({
-        to: staffEmail,
-        subject: `[Bill Approved] ${updatedInv.invoice_number} is ready to send`,
-        text: `Your bill ${updatedInv.invoice_number} for ${updatedInv.customer_name} (₹${parseFloat(updatedInv.grand_total).toFixed(2)}) has been approved by ${req.user.name}.`,
-      }).catch(() => {});
+    if (createdNotification) {
+      broadcastNotification(createdNotification);
     }
 
     res.json(updatedInv);
@@ -835,9 +813,9 @@ router.post('/invoices/:id/reject', requireAdmin, async (req, res) => {
       reason: cleanReason,
     });
 
-    let staffEmail = null;
+    let createdNotification = null;
     if (updatedInv.created_by_staff_id) {
-      await createInAppNotification(client, {
+      createdNotification = await createInAppNotification(client, {
         recipientRole: 'STAFF',
         recipientUserId: updatedInv.created_by_staff_id,
         type: 'BILL_REJECTED',
@@ -847,20 +825,13 @@ router.post('/invoices/:id/reject', requireAdmin, async (req, res) => {
         rejectionReason: cleanReason,
         submittedAt: updatedInv.rejected_at,
       });
-
-      const staffRes = await client.query(`SELECT email FROM staff WHERE id = $1`, [updatedInv.created_by_staff_id]);
-      staffEmail = staffRes.rows[0]?.email?.trim() || null;
     }
 
     await client.query('COMMIT');
     await attachItemsAndLogsToInvoices([updatedInv]);
 
-    if (staffEmail) {
-      sendNotificationEmail({
-        to: staffEmail,
-        subject: `[Bill Rejected] ${updatedInv.invoice_number} requires correction`,
-        text: `Your bill ${updatedInv.invoice_number} for ${updatedInv.customer_name} was rejected by ${req.user.name}.\nReason: ${cleanReason}\nPlease edit and resubmit the bill.`,
-      }).catch(() => {});
+    if (createdNotification) {
+      broadcastNotification(createdNotification);
     }
 
     res.json(updatedInv);
@@ -1017,7 +988,7 @@ router.put('/invoices/:id/resubmit', async (req, res) => {
       },
     });
 
-    await createInAppNotification(client, {
+    const createdNotification = await createInAppNotification(client, {
       recipientRole: 'ADMIN',
       recipientUserId: null,
       type: 'BILL_RESUBMITTED',
@@ -1029,15 +1000,7 @@ router.put('/invoices/:id/resubmit', async (req, res) => {
 
     await client.query('COMMIT');
     await attachItemsAndLogsToInvoices([updatedInv]);
-
-    const adminEmail = await getAdminEmailTarget();
-    if (adminEmail) {
-      sendNotificationEmail({
-        to: adminEmail,
-        subject: `[Bill Resubmitted] ${updatedInv.invoice_number} awaiting approval`,
-        text: `Staff ${req.user.name} edited and resubmitted bill ${updatedInv.invoice_number} (₹${parseFloat(updatedInv.grand_total).toFixed(2)}) for ${updatedInv.customer_name}.`,
-      }).catch(() => {});
-    }
+    broadcastNotification(createdNotification);
 
     res.json(updatedInv);
   } catch (err) {
@@ -1109,7 +1072,7 @@ router.post('/invoices/:id/send-customer', async (req, res) => {
       details: { channel: cleanChannel, customer_email: cleanEmail || null },
     });
 
-    await createInAppNotification(client, {
+    const createdNotification = await createInAppNotification(client, {
       recipientRole: 'ADMIN',
       recipientUserId: null,
       type: 'BILL_SENT_TO_CUSTOMER',
@@ -1121,14 +1084,7 @@ router.post('/invoices/:id/send-customer', async (req, res) => {
 
     await client.query('COMMIT');
     await attachItemsAndLogsToInvoices([updatedInv]);
-
-    if (cleanEmail) {
-      sendNotificationEmail({
-        to: cleanEmail,
-        subject: `Invoice ${updatedInv.invoice_number} from Balamurugan Traders`,
-        text: `Dear ${updatedInv.customer_name || 'Customer'},\nYour approved bill ${updatedInv.invoice_number} for ₹${parseFloat(updatedInv.net_amount ?? updatedInv.grand_total).toFixed(2)} is enclosed/confirmed.`,
-      }).catch(() => {});
-    }
+    broadcastNotification(createdNotification);
 
     res.json(updatedInv);
   } catch (err) {
