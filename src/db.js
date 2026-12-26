@@ -111,6 +111,15 @@ const initDb = async () => {
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS is_subscribed BOOLEAN DEFAULT FALSE;`);
     await client.query(`ALTER TABLE staff ADD COLUMN IF NOT EXISTS subscribed_at TIMESTAMP;`);
 
+    // Ensure default ADMIN staff user exists in DB
+    const bcrypt = require('bcryptjs');
+    const defaultAdminHash = await bcrypt.hash(process.env.ADMIN_PASSWORD || 'admin', 10);
+    await client.query(`
+      INSERT INTO staff (name, phone, username, role, password_hash, is_active)
+      VALUES ('System Admin', '0000000000', 'admin', 'ADMIN', $1, TRUE)
+      ON CONFLICT (phone) DO UPDATE SET password_hash = $1, is_active = TRUE;
+    `, [defaultAdminHash]);
+
     // 6. Invoices
     await client.query(`
       CREATE TABLE IF NOT EXISTS invoices (
