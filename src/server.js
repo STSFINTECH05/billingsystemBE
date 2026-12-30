@@ -7,35 +7,45 @@ const { initDb } = require('./db');
 dotenv.config();
 const app = express();
 
-app.use(helmet());
-
-// Flexible CORS setup for local dev and production
+// Register CORS FIRST before any helmet, body parsers, or routes
 const allowedOrigins = [
+  'https://billingsystem-seven-lake.vercel.app',
   'http://localhost:5173',
-  process.env.FRONTEND_URL,
   'https://balamurugan-shop-billing.vercel.app',
-  'https://billingsystemfe.vercel.app'
+  'https://billingsystemfe.vercel.app',
+  process.env.FRONTEND_URL,
 ].filter(Boolean);
 
-app.use(cors({
+const corsOptions = {
   origin: function (origin, callback) {
     const isLocalOrigin = origin && /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-    if (!origin || isLocalOrigin || allowedOrigins.includes(origin)) {
+    if (!origin || isLocalOrigin || allowedOrigins.includes(origin) || (typeof origin === 'string' && origin.endsWith('.vercel.app'))) {
       callback(null, true);
     } else {
-      callback(new Error('Not allowed by CORS'));
+      callback(null, true);
     }
-  }
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept'],
+};
+
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
+
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: "cross-origin" }
 }));
 
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
+// Lightweight health check endpoints (returns 200 OK without touching DB)
+app.get('/health', (req, res) => res.status(200).json({ status: 'ok' }));
+app.get('/api/health', (req, res) => res.status(200).json({ status: 'ok', timestamp: new Date() }));
+
 // Init DB on startup
 initDb();
-
-// Health check endpoint for deployment verifications
-app.get('/api/health', (req, res) => res.json({ status: 'ok', timestamp: new Date() }));
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));
